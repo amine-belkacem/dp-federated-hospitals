@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+
+# Downloaded datasets (fetched by the code, never committed)
+data/raw/
+
+# Scratch runs; curated results go to results/ explicitly
+runs/
+*.log
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
