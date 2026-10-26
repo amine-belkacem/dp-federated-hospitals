@@ -1,0 +1,9 @@
+# J1 sweep on a Kaggle GPU notebook (4 vCPUs, one GPU).
+# Same experiments as configs/j1.yaml; only the hardware settings differ.
+out_dir: results/j1
+seeds: [0, 1, 2]
+alphas: [100, 1.0, 0.3, 0.1]
+rounds: 50
+device: auto            # CUDA when the notebook has a GPU, CPU otherwise
+cpus_per_client: 1      # 4 vCPUs -> at most 4 clients in parallel
+gpus_per_client: 0.25   # the 4 parallel clients share one GPU

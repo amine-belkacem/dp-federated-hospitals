@@ -22,7 +22,9 @@ from torch import nn
 from torch.utils.data import DataLoader, Subset
 
 from fldp.data import load_split_arrays, to_tensor_dataset
+from fldp.federation import runtime_info
 from fldp.model import SmallCNN, count_parameters
+from fldp.training import resolve_device
 
 NUM_CLIENTS = 20
 BATCH_SIZE = 32
@@ -33,31 +35,35 @@ MAX_GRAD_NORM = 1.0
 
 def run_one_epoch(model: nn.Module, loader: DataLoader, optimizer: torch.optim.Optimizer) -> float:
     loss_fn = nn.CrossEntropyLoss()
+    device = next(model.parameters()).device
     model.train()
     start = time.perf_counter()
     for x, y in loader:
         if len(y) == 0:  # Poisson sampling can produce an empty batch
             continue
+        x, y = x.to(device), y.to(device)
         optimizer.zero_grad()
         loss_fn(model(x), y).backward()
         optimizer.step()
+    if device.type == "cuda":
+        torch.cuda.synchronize()  # GPU calls are async: stop the clock only when the work is done
     return time.perf_counter() - start
 
 
-def time_plain(client_ds, repeats: int, seed: int) -> list[float]:
+def time_plain(client_ds, repeats: int, seed: int, device: torch.device) -> list[float]:
     torch.manual_seed(seed)
-    model = SmallCNN()
+    model = SmallCNN().to(device)
     opt = torch.optim.SGD(model.parameters(), lr=LEARNING_RATE)
     loader = DataLoader(client_ds, batch_size=BATCH_SIZE, shuffle=True)
     run_one_epoch(model, loader, opt)  # warm-up, not counted
     return [run_one_epoch(model, loader, opt) for _ in range(repeats)]
 
 
-def time_dp(client_ds, repeats: int, seed: int) -> list[float]:
+def time_dp(client_ds, repeats: int, seed: int, device: torch.device) -> list[float]:
     from opacus import PrivacyEngine
 
     torch.manual_seed(seed)
-    model = SmallCNN()
+    model = SmallCNN().to(device)
     opt = torch.optim.SGD(model.parameters(), lr=LEARNING_RATE)
     loader = DataLoader(client_ds, batch_size=BATCH_SIZE, shuffle=True)
     engine = PrivacyEngine(accountant="rdp")
@@ -86,8 +92,10 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--device", default="cpu", help="cpu, cuda or auto")
     parser.add_argument("--out", type=Path, default=Path("results/j0_feasibility.json"))
     args = parser.parse_args()
+    device = resolve_device(args.device)
 
     images, labels = load_split_arrays("train")
     full = to_tensor_dataset(images, labels)
@@ -96,13 +104,12 @@ def main() -> None:
     idx = torch.randperm(len(full), generator=gen)[:client_size].tolist()
     client_ds = Subset(full, idx)
 
-    plain = summarize(time_plain(client_ds, args.repeats, args.seed))
-    dp = summarize(time_dp(client_ds, args.repeats, args.seed))
+    plain = summarize(time_plain(client_ds, args.repeats, args.seed, device))
+    dp = summarize(time_dp(client_ds, args.repeats, args.seed, device))
 
     report = {
         "cpu": platform.processor(),
-        "torch": torch.__version__,
-        "torch_threads": torch.get_num_threads(),
+        **runtime_info(device),
         "model_parameters": count_parameters(SmallCNN()),
         "train_split_size": len(full),
         "client_size": client_size,
@@ -115,6 +122,7 @@ def main() -> None:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2))
 
+    print(f"device          : {report['device']} {report.get('gpu', '')}")
     print(f"parameters      : {report['model_parameters']}")
     print(f"client size     : {client_size} images, batch {BATCH_SIZE}")
     print(f"epoch plain SGD : {plain['mean_s']:.3f} +/- {plain['std_s']:.3f} s (n={args.repeats})")

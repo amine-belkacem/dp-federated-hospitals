@@ -1,0 +1,7 @@
+# J1 sweep: FedAvg without DP and the two baselines.
+# Run with: python scripts/run_sweep.py configs/j1.yaml
+out_dir: results/j1
+seeds: [0, 1, 2]
+alphas: [100, 1.0, 0.3, 0.1]
+rounds: 50              # FedAvg rounds = baseline epochs (one local epoch per round)
+cpus_per_client: 1      # 8 clients in parallel on a 4-core/8-thread CPU, ~11 s per round
